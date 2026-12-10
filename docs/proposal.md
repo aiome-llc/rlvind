@@ -6,156 +6,198 @@
 
 Train a model to make other models better.
 
-RLVIND trains agents through experiments on neural computation. Its environments focus on neural network training,
-evaluation, and direct weight programming. The immediate objective is transferable competence in improving unfamiliar
-neural systems. The longer-term hypotheses are that this competence can support recursive self-improvement and
-generalize to understanding and controlling other nonlinear systems, including those in biology, chemistry, and physics.
+RLVIND trains agents through experiments on neural computation. Its environments cover neural network training,
+checkpoint intervention and weight programming, and empirical evaluation. The immediate objective is transferable
+competence in investigating and improving unfamiliar neural systems. The longer-term hypotheses are that this
+competence can support recursive self-improvement and generalize to understanding and controlling other nonlinear
+systems, including those in biology, chemistry, and physics.
 
-The starting point is simple:
+The core loop is simple:
 
-1. Build many inexpensive target models, each with a task, tools, an evaluation, and a resource budget.
-2. Ask a capable learner to improve them. Reward measured results and train the learner with RL.
-3. As the tasks become easy, increase the difficulty and diversity of the targets.
-4. Repeat, measuring progress on unfamiliar models throughout.
+1. Build many reproducible target models, each with a task, tools, an evaluation, and a strict compute budget.
+2. Ask a capable learner to investigate and improve them. Reward measured held-out results and train the learner
+   with RL.
+3. As tasks become easy, increase target difficulty, baseline quality, and architectural diversity.
+4. Repeat, continuously measuring transfer on unfamiliar targets held out from training.
 
-This is **the bitter lesson squared**: the targets learn to solve problems, while the learner learns how to make learning
-and computation work better. Supply tasks, tools, compute, and verifiable rewards; let learning discover the strategies.
+This is **the bitter lesson squared**: targets learn to solve problems, while the learner learns how to make learning
+and computation work better. Supply tasks, tools, compute, and verifiable rewards; let RL discover the strategies.
 
 ## Why neural computation comes first
 
-Neural computation provides a renewable supply of useful experiments. We can generate architectures, datasets, training
-runs, checkpoints, and inference problems; ask a learner to investigate and improve them; and measure what happens. Each
-episode can produce a training signal without requiring a human to supply the solution.
+Neural computation provides a renewable supply of meaningful experiments. We can construct architectures, datasets,
+training runs, checkpoints, and inference setups; ask a learner to diagnose and improve them; and measure the outcome.
+Every episode yields a verifiable training signal without requiring a human to supply the solution.
 
-It also provides an unusually controllable laboratory. We can save a network's state, clone it, inspect its internals,
-change its parameters, and run controlled comparisons. For a question about a network, the experiment can run the actual
-network being studied. Neural systems are both a scientific subject in their own right and our first instrument for
-developing more capable experimental agents.
+It is also an unusually controllable laboratory. We can snapshot a network's state, clone it, inspect activations and
+gradients, modify weights or code, and run controlled comparisons. Neural systems are both a practical subject in
+their own right and an ideal first instrument for training experimental agents.
 
-A motivating example is
-[*Sparks of Weight-Space Programming*](https://rikiyat.github.io/blog/weight-space-programming/). Its authors report
-that a frontier model improved Qwen3.5-0.8B through targeted weight edits that reduced repetitive reasoning. MATH-500
-accuracy rose from 7.9% to 48.1% under their
-[reported evaluation protocol](https://github.com/RikiyaT/lm_understand-logs/blob/main/exp8_math/README.md). The experiment
-provided practice problems and execution feedback while prohibiting gradient-based training.
+A motivating existence proof is
+[*Sparks of Weight-Space Programming*](https://rikiyat.github.io/blog/weight-space-programming/), which reported that
+a frontier model improved Qwen3.5-0.8B on MATH-500 from 7.9% to 48.1% under their
+[evaluation protocol](https://github.com/RikiyaT/lm_understand-logs/blob/main/exp8_math/README.md) through targeted
+weight edits guided by practice feedback without gradient-based training. Follow-on benchmarks such as
+[WeightProgramBench](https://huggingface.co/datasets/neilkale/WeightProgramBench) package single-turn weight
+construction on small games as a lightweight reference point, though single-turn synthetic construction isolates only
+one narrow slice of the problem (and WeightProgramBench has published solutions for three of its five held-out MinAtar
+games in the [Experiment 5 logs](https://github.com/RikiyaT/lm_understand-logs/tree/main/exp5_write_from_scratch), as
+well as undeclared licenses on its converted training games).
 
-This is a starting capability in a limited setting. RLVIND asks what happens when we deliberately train the ability to
-investigate and improve neural systems across many environments, then keep increasing their difficulty.
+RLVIND moves beyond isolated demonstrations and toy weight puzzles to ask what happens when we systematically train
+multi-turn experimental competence on realistic neural systems, then progressively raise the bar.
 
 ## The gym
 
 There are two roles:
 
-- **Learner:** the capable model receiving RL updates.
-- **Target:** the network or learning process that the learner investigates and improves during an episode.
+- **Learner:** the capable model receiving RL updates across episodes.
+- **Target:** the network, checkpoint, or training process the learner investigates and improves within an episode.
 
-An episode gives the learner a target, an objective, development data, tools, and a resource budget. The learner runs
-experiments and submits a result. The environment evaluates that result on held-out cases and returns a reward.
+### Episode contract
 
-The initial environment families cover complementary parts of this work:
+Each environment defines a fixed contract before the episode starts:
+
+| Component | Contents |
+| --- | --- |
+| Target | A reproducible model snapshot or training setup, with its task and baseline score |
+| Objective | The target metric, required behavior, and any quality, preservation, or cost constraints |
+| Development access | Dev data, probing tools, tensors/activations, and execution feedback inside the sandbox |
+| Actions | Code, data, architecture, training recipe, inference settings, or weights the learner may modify |
+| Budget | Hard caps on target compute (FLOPs/tokens/steps) and learner inference turns |
+| Submission | An executable change, model artifact, candidate selection, or quantitative prediction |
+| Evaluation | An environment-owned procedure that scores the submission independently on held-out cases |
+
+The environment controls the scoring rule, held-out data, and isolation boundary. A learner's own development tests
+inform its decisions, while final scoring runs independently outside the learner's workspace. State is restored
+cleanly between attempts and baseline comparisons, and all actions, resource consumption, and artifacts are logged
+for reproducibility.
+
+### Environment families
+
+The gym spans three complementary families of neural computation work:
 
 | Family | Example actions | Measured outcome |
 | --- | --- | --- |
-| Training | Change data selection, optimization, initialization, or architecture | Held-out quality at a fixed training budget, or cost to reach a specified quality |
-| Evaluation and generalization | Probe checkpoints, predict failures, select a model or intervention | Prediction accuracy or performance of the selected model on fresh cases |
-| Direct weight programming | Inspect tensors and activations, edit weights, or construct a small network | Task performance under the episode's resource and behavior constraints |
+| Training & adaptation | Probe diagnostics; change optimization, initialization, data selection, regularization, or architecture | Held-out quality at a fixed compute budget, or compute to reach a target quality |
+| Checkpoint intervention & weight programming | Inspect weights, activations, and failure modes; edit, repair, merge, prune, or recover quantized checkpoints | Task performance under compute, data, and capability-preservation constraints |
+| Evaluation & generalization | Probe checkpoints or candidate interventions under a tight budget; select candidates or predict outcomes | Selection quality or prediction accuracy on hidden experiments committed in advance |
 
-The learner can write code, use conventional training, edit weights directly, and change inference procedures. An
-environment specifies the available actions. Some tasks can isolate a particular ability; others allow the learner to
-combine methods.
+Rather than relying on brittle syntactic prohibitions (such as banning gradients), budgets are enforced primarily
+through **physical compute and data limits**. When total target compute for an entire episode is tightly bounded—for
+example, a small multiple of a single baseline run—blind hyperparameter search cannot brute-force the problem; the
+learner must spend a fraction of its budget on informative white-box diagnostics and make targeted interventions.
+Specific tasks can still restrict actions when isolating a capability (such as direct weight repair or inference-only
+optimization), and preservation checks guard against improvements that quietly break other capabilities.
 
-For a simple improvement episode, the reward is the target's held-out score gain under a fixed experimental budget.
-Other episodes can reward lower training cost, faster inference at a required quality, or accurate predictions about a
-target's behavior. Each objective defines what counts as success before the episode begins.
+### Training loop
 
-The evaluator controls the scoring rule and held-out cases. All experiments, including unsuccessful attempts, count
-toward the learner's budget. This keeps the reward connected to useful results and gives efficient investigation value.
+```text
+initialize a capable learner
+initialize a population of reproducible neural computation tasks
+reserve separate validation and untouched final test families
 
-An episode can have a verifiable outcome without a complete explanatory theory. A measured improvement establishes an
-effect under the tested conditions; predictions about other conditions can be checked in further experiments.
+repeat:
+    sample targets and objectives from the training population
+    provision each attempt with an isolated starting state and compute budget
+    let the learner probe, run experiments, and submit a result
+    score submissions independently on held-out cases for training rewards
+    update the learner with RL from the measured rewards
+    periodically measure transfer on reserved validation families
+    increase target difficulty and diversity as performance saturates
+```
 
-The [training gym design](training-gym.md) describes the initial tasks and episode protocol.
+### Rewards and budget accounting
+
+For improvement tasks, reward measures held-out score gain over the starting target under the fixed episode budget,
+accounting for meaningful regressions on preservation checks. For efficiency tasks, reward measures reduced compute
+or latency at a required quality floor. For selection and prediction tasks, reward uses a fixed outcome or calibration
+metric on predictions committed before hidden runs execute.
+
+All experimental attempts—including failed runs, discarded edits, and noisy probes—count against the episode budget.
+Learner inference compute and target compute are tracked separately, alongside the cost of environment generation and
+final evaluation. Stochastic targets are evaluated across matched seeds and repeated runs so RL optimizes genuine
+improvements rather than evaluation noise.
+
+An episode can yield a verifiable reward without requiring a complete theoretical explanation. Measured gains
+establish effects under tested conditions; deeper understanding can be tested directly through out-of-distribution
+predictions and interventions.
 
 ## Progressive overload
 
-Begin with targets cheap enough to support many attempts: small classifiers, sequence models, recurrent networks, and
-transformers. Include different training stages and different amounts of room for improvement, including competent
-baselines as well as targets with obvious weaknesses.
-
-As the learner becomes competent, increase the load along several dimensions:
+Start with targets cheap enough to support large RL rollout volumes yet realistic enough to reflect genuine neural
+optimization and failure modes. As competence grows, increase load along five dimensions:
 
 | Dimension | Progression |
 | --- | --- |
-| Model complexity | Small networks to larger and more varied architectures |
-| Task difficulty | Simple synthetic tasks to richer combinations and real workloads |
-| Improvement difficulty | Obvious weaknesses to stronger, well-tuned baselines |
-| Experimental horizon | Short interventions to decisions whose effects emerge after longer training or inference |
-| Transfer | Familiar setups to unfamiliar model families and data distributions |
+| Model complexity | Small real architectures to larger, more varied, and hybrid/sparse models |
+| Task difficulty | Controlled workloads to realistic language, vision, algorithmic, and dynamical-system tasks |
+| Improvement difficulty | Flawed or naive setups to strong, well-tuned baselines |
+| Experimental horizon | Short diagnostic interventions to decisions whose payoffs emerge over longer runs |
+| Transfer | Familiar architectures and datasets to unseen model families, domains, and external codebases |
 
-Retain a mixture of easier and harder tasks. Expand the curriculum where performance is saturating, and keep enough
-tractable tasks to provide a useful learning signal. Coding agents can help construct and maintain this population.
-The practical challenge is to keep producing environments that teach something new at an affordable computational cost.
+Retain a mixture of easier and harder tasks so the curriculum keeps producing clean RL gradients as capabilities
+advance. Coding agents can assist in constructing and maintaining the task population, while held-out evaluation
+suites remain strictly isolated.
 
-## The first experiment
+## Measuring transfer
 
-Start with one capable open-weight learner and a diverse collection of inexpensive targets. Run RL on the gym's tasks
-and periodically evaluate the learner on unfamiliar targets, including whole task, architecture, and environment
-generator families held out from training. Keep this evaluation suite separate from the episodes that provide RL rewards.
+Training episodes use episode-level held-out cases to compute RL rewards. A completely separate evaluation suite
+measures generalization and supplies no RL updates, organized at three levels:
 
-Compare against the starting learner under the same experimental budget and against standard optimization or search
-methods where applicable. An equal-compute continuation on conventional coding and math tasks provides an additional
-baseline for whether the gym is a useful way to spend training compute.
+1. **In-family generalization:** new instances, seeds, and datasets within familiar task families.
+2. **Unfamiliar targets:** architectures, domains, and externally authored training/model code excluded from training.
+3. **Cross-family transfer:** entire environment families excluded from training (for example, evaluating prediction
+   and selection competence after training on improvement tasks).
 
-The main question is:
+Validation tasks guide curriculum adjustments, while a final test suite stays untouched for reporting. Progress is
+measured against three baselines under matched experimental budgets:
 
-> As we spend more training compute on progressively harder neural computation tasks, does the learner become better at
-> improving unfamiliar models?
+- **Starting learner:** the pre-RL checkpoint with the same tools and episode budget.
+- **Standard search/optimization:** equal-budget black-box HPO (such as random search, Optuna, or ASHA) where
+  applicable.
+- **Equal-compute conventional RL:** the same starting learner trained with equal RL compute on standard coding and
+  math tasks, testing whether neural-computation environments provide signal that general coding/math RL does not.
 
-Measure improvement and experimental cost across target families and sizes. Use repeated runs to distinguish gains from
-training and evaluation noise. Track both the compute used to train the learner and the resources it spends within each
-episode. The first milestone is a rising transfer curve at a matched experimental budget.
+The central empirical question for the first phase is:
 
-Cheap targets and reusable checkpoints make it possible to begin with a small pilot. Measure episode cost, training
-throughput, and reward quality before choosing the scale of a larger run. Increase the load as progress warrants it.
+> As we spend more RL compute on progressively harder neural computation tasks, does the learner become measurably
+> better at improving unfamiliar models at a matched experimental budget?
+
+The first milestone is a reproducible gym and a rising held-out transfer curve that beats both the starting checkpoint
+and equal-budget black-box search, with uncertainty reported across repeated runs.
 
 ## Two longer-term hypotheses
 
 ### Recursive self-improvement
 
-Initially, the learner improves external targets. As its competence grows, the population can include increasingly
-capable models, then checkpoints and training procedures related to the learner itself. Useful changes to training,
-inference, or weights could produce an improved successor.
+Initially, the learner improves external targets. As its competence grows, targets can progress toward larger models
+and eventually checkpoints, inference paths, and training procedures related to the learner itself.
 
-The test for recursion is whether the successor is better at producing further improvements under comparable resource
-budgets. This requires evaluating its ability to investigate and improve unfamiliar targets, alongside its other
-capabilities. Successive gains in that ability would provide evidence for recursive self-improvement.
-
-The central uncertainty is whether methods learned on simpler targets transfer to increasingly capable ones. The gym
-makes this a question to measure throughout the curriculum. Useful discoveries can accumulate before the learner has a
-complete theory of itself.
+The test for recursion is empirical: does an improved successor produce stronger subsequent improvements under
+comparable resource budgets, verified across unfamiliar targets as well as its own capabilities? The central
+uncertainty is whether experimental skills learned on smaller targets transfer up the capability ladder. RLVIND
+treats this as a curve to measure rather than an assumption.
 
 ### Understanding nonlinear systems
 
-The broader ambition is to develop agents that understand nonlinear dynamical systems through experiments. Neural
-computation is the first domain in which to test whether the learner develops useful habits: choosing informative
-experiments, detecting structure, predicting consequences, and finding effective interventions.
+The broader scientific ambition is to train agents that understand nonlinear dynamical systems through active
+experimentation: choosing informative probes, detecting hidden structure, predicting out-of-regime behavior, and
+designing effective interventions.
 
-These abilities can be evaluated within the gym. For example, ask the learner to predict which training regimes a change
-will help, then test those predictions on new regimes. Reliable predictions and transferable interventions provide
-evidence of competence beyond a score gain on one target. Explanatory models can become useful products of this work.
-
-Transfer to biology, chemistry, and physics is a separate hypothesis. It requires experiments in those domains, with
-their own observations, intervention limits, and evaluation. Neural improvement could succeed through methods specific
-to neural networks; broader scientific competence must earn its evidence independently. RSI and scientific transfer
-can each be investigated on their own merits.
+Within neural computation, these habits can be tested directly by asking the learner to predict which regimes an
+intervention will help before testing those predictions on new regimes. Transfer to biology, chemistry, and physics
+is a separate hypothesis that must earn its own evidence under those domains' observation noise, intervention limits,
+and evaluation rules. Recursive self-improvement and scientific transfer can each be evaluated independently on their
+own merits.
 
 ## Why RLVIND
 
-**Verifiable** describes the training signal: improvements and predictions are checked against execution or observation.
-The scope of a result is the conditions under which it was evaluated.
+- **Verifiable:** rewards come from independent execution and held-out measurement, scoped clearly to the conditions
+  tested.
+- **Inverse:** the learner works backward from observed or desired behavior toward the parameters, architectures, and
+  training procedures that produce it.
+- **Nonlinear dynamics:** expresses the long-term scientific horizon, starting from neural networks—the most
+  controllable and renewable nonlinear systems available—and following the evidence wherever it transfers.
 
-**Inverse** describes working backward from observed or desired behavior toward the parameters, mechanisms, and
-procedures that produce it. Improving neural computation is an initial form of inverse design.
-
-**Nonlinear dynamics** expresses the broader scientific ambition. The immediate work is to build a gym in which agents
-learn to investigate and improve neural systems, and follow the evidence toward larger targets and other domains.
+See the [execution plan](plan.md) for the concrete Pilot 1 architecture, task suite, compute setup, and milestones.
